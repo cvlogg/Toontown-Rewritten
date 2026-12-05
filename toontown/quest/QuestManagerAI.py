@@ -206,6 +206,13 @@ class QuestManagerAI:
             # TODO: Flag suspicious. They shouldn't have got this far.
             return
 
+        # If the NPC is already talking to another toon, send this one away.
+        # Otherwise the second toon overwrites the first toon's pending quest
+        # choice and the first toon is left frozen in front of the NPC.
+        if npc.isBusy() and npc.busy != toonId:
+            npc.freeAvatar(toonId)
+            return
+
         # Check if the toon has any quests to turn in.
         for index, quest in enumerate(self.__toonQuestsList2Quests(toon.quests)):
             questId, fromNpcId, toNpcId, rewardId, toonProgress = toon.quests[index]

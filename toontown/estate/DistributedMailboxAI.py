@@ -91,9 +91,13 @@ class DistributedMailboxAI(DistributedObjectAI):
             self.sendUpdateToAvatarId(avId, 'acceptItemResponse', [context, ToontownGlobals.P_InvalidIndex])
             return
         item = av.mailboxContents[index]
-        del av.mailboxContents[index]
-        av.b_setMailboxContents(av.mailboxContents)
-        self.sendUpdateToAvatarId(avId, 'acceptItemResponse', [context, item.recordPurchase(av, optional)])
+        retcode = item.recordPurchase(av, optional)
+        if retcode >= 0:
+            # Only remove the item once the toon actually received it. On failure
+            # (e.g. closet full) the client offers to leave it in the mailbox.
+            del av.mailboxContents[index]
+            av.b_setMailboxContents(av.mailboxContents)
+        self.sendUpdateToAvatarId(avId, 'acceptItemResponse', [context, retcode])
         
 
     def acceptItemResponse(self, todo0, todo1):

@@ -84,7 +84,7 @@ class DistributedTrolleyAI(DistributedObjectAI, FSM):
             #if len(players) > 1 and not noTravel and not aiNoTravel:
             #    mg = createMinigame(self.air, players, self.zoneId, metagameRound=0) #TODO: use holiday manager instead of this hardcoded shit
             #else:
-                mg = createMinigame(self.air, players, self.zoneId, newbieIds=newbieIds)
+            mg = createMinigame(self.air, players, self.zoneId, newbieIds=newbieIds)
             for player in players:
                 self.sendUpdateToAvatarId(player, 'setMinigameZone', [mg['minigameZone'], mg['minigameId']])
                 self.removeFromTrolley(player)
