@@ -33,6 +33,11 @@ class GlobalPartyManagerUD(DistributedObjectGlobalUD):
         # Listen out for any events of avatars that logged in.
         self.air.netMessenger.accept('avatarOnline', self, self.avatarJoined)
 
+        # Listen for districts going offline, so parties running on a district
+        # that crashed or was restarted don't linger forever.
+        self.channel2DistrictId = {}
+        self.air.netMessenger.accept('shardStatus', self, self.__handleShardStatus)
+
     # GPMUD -> PartyManagerAI messaging
     def _makeAIMsg(self, field, values, recipient):
         return self.air.dclassesByName['DistributedPartyManagerUD'].getFieldByName(field).aiFormatUpdate(recipient, recipient, simbase.air.ourChannel, values)
@@ -150,12 +155,45 @@ class GlobalPartyManagerUD(DistributedObjectGlobalUD):
         self.sendToAv(party['hostId'], 'setHostedParties', [[self._formatParty(party)]])
 
     def partyDone(self, partyId):
-        del self.party2PubInfo[partyId]
-        self.id2Party[partyId]['status'] = PartyStatus.Finished
-        party = self.id2Party.get(partyId, None)
-        self.sendToAv(party['hostId'], 'setHostedParties', [[self._formatParty(party)]])
-        del self.id2Party[partyId]
-        self.air.writeServerEvent('party-done', '%s')
+        self.__finishParty(partyId)
+        self.air.writeServerEvent('party-done', partyId=partyId)
+
+    def __finishParty(self, partyId):
+        self.party2PubInfo.pop(partyId, None)
+        party = self.id2Party.pop(partyId, None)
+        if party:
+            party['status'] = PartyStatus.Finished
+            self.sendToAv(party['hostId'], 'setHostedParties', [[self._formatParty(party)]])
+            if self.host2PartyId.get(party['hostId']) == partyId:
+                del self.host2PartyId[party['hostId']]
+
+        # Every AI keeps its own copy of the public party list, so tell them
+        # all that this party is gone.
+        for sender in self.senders2Mgrs.keys():
+            self.sendToAI('partyHasFinishedUdToAllAi', [partyId], sender=sender)
+
+    def __handleShardStatus(self, status):
+        channel = status.get('channel')
+        if channel is None:
+            return
+
+        if not status.get('offline'):
+            districtId = status.get('districtId')
+            if districtId is not None:
+                self.channel2DistrictId[channel] = districtId
+            return
+
+        # A district went down. Its party manager is gone with it.
+        districtId = status.get('districtId', self.channel2DistrictId.get(channel))
+        self.channel2DistrictId.pop(channel, None)
+        self.senders2Mgrs.pop(channel & 0xFFFFFFFF, None)
+        if districtId is None:
+            return
+
+        for partyId, info in self.party2PubInfo.items():
+            if info['shardId'] == districtId:
+                self.notify.info('District %d went offline; ending party %d.' % (districtId, partyId))
+                self.__finishParty(partyId)
 
     def toonJoinedParty(self, partyId, avId):
         if avId in self.tempSlots:

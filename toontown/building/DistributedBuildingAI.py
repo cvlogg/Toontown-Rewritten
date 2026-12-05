@@ -121,6 +121,7 @@ class DistributedBuildingAI(DistributedObjectAI.DistributedObjectAI):
         self.numFloors = numFloors
         self.becameSuitTime = time.time()
         self.fsm.request('clearOutToonInterior')
+        self.saveStreet()
         return
 
     def cogdoTakeOver(self, difficulty, buildingHeight):
@@ -139,6 +140,7 @@ class DistributedBuildingAI(DistributedObjectAI.DistributedObjectAI):
         self.numFloors = numFloors
         self.becameSuitTime = time.time()
         self.fsm.request('clearOutToonInteriorForCogdo')
+        self.saveStreet()
         return
 
     def toonTakeOver(self):
@@ -308,6 +310,9 @@ class DistributedBuildingAI(DistributedObjectAI.DistributedObjectAI):
          0,
          0]
         self.d_setState('waitForVictors')
+        # Toons already got credit for this building, so make sure a district
+        # reset doesn't bring it back as a cog building.
+        self.saveStreet()
         return
 
     def exitWaitForVictors(self):
@@ -350,6 +355,7 @@ class DistributedBuildingAI(DistributedObjectAI.DistributedObjectAI):
          0,
          0]
         self.d_setState('waitForVictorsFromCogdo')
+        self.saveStreet()
         return
 
     def exitWaitForVictorsFromCogdo(self):
@@ -526,6 +532,12 @@ class DistributedBuildingAI(DistributedObjectAI.DistributedObjectAI):
 
     def setSuitPlannerExt(self, planner):
         self.suitPlannerExt = planner
+
+    def saveStreet(self):
+        # Persist this street's buildings so their state survives a district
+        # restart.
+        if self.suitPlannerExt:
+            self.suitPlannerExt.buildingMgr.save()
 
     def _createSuitInterior(self):
         return DistributedSuitInteriorAI.DistributedSuitInteriorAI(self.air, self.elevator)

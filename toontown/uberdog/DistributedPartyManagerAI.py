@@ -5,6 +5,7 @@ from otp.distributed.OtpDoGlobals import *
 from pandac.PandaModules import *
 from toontown.parties.DistributedPartyAI import DistributedPartyAI
 from datetime import datetime
+import time
 from toontown.parties.PartyGlobals import *
 from otp.ai.MagicWordGlobal import *
 
@@ -20,12 +21,24 @@ class DistributedPartyManagerAI(DistributedObjectAI):
         self.avId2PartyId = {}
         self.id2Party = {}
         self.pubPartyInfo = {}
-        self.idPool = range(self.air.ourChannel, self.air.ourChannel + 100000)
+        # Party IDs must stay unique across district restarts: the UD keeps
+        # pending parties by partyId, so reusing the same range after an AI
+        # reset would overwrite another host's party. The high bits identify
+        # this AI, the low bits start at the boot time and count up.
+        self.idPool = []
+        self.nextPartyId = int(time.time()) & 0xFFFFFFFF
         # get 100 ids at the start and top up
         #taskMgr.doMethodLater(0, self.__getIds, 'DistributedPartyManagerAI___getIds')
 
     def receiveId(self, ids):
         self.idPool += ids
+
+    def allocPartyId(self):
+        if self.idPool:
+            return self.idPool.pop()
+        partyId = (self.air.ourChannel << 32) | self.nextPartyId
+        self.nextPartyId = (self.nextPartyId + 1) & 0xFFFFFFFF
+        return partyId
 
 #    def __getIds(self, task):
 #        if len(self.idPool) < 50:
@@ -119,7 +132,7 @@ class DistributedPartyManagerAI(DistributedObjectAI):
         self.notify.debug('getPartyZone(hostId = %s, zoneId = %s, isAboutToPlan = %s' % (hostId, zoneId, isAvAboutToPlanParty))
         avId = self.air.getAvatarIdFromSender()
         if isAvAboutToPlanParty:
-            partyId = self.idPool.pop()
+            partyId = self.allocPartyId()
             print 'pid %s' % partyId
             self.partyId2Host[partyId] = hostId
             self.partyId2PlanningZone[partyId] = zoneId
@@ -159,7 +172,7 @@ class DistributedPartyManagerAI(DistributedObjectAI):
         self.id2Party[partyId] = partyAI
 
         # Alert the UD
-        self.air.globalPartyMgr.d_partyStarted(partyId, self.air.ourChannel, zoneId, av.getName())
+        self.air.globalPartyMgr.d_partyStarted(partyId, self.air.districtId, zoneId, av.getName())
         
         # Don't forget this was initially started by a getPartyZone, so we better tell the host the partyzone
         self.sendUpdateToAvatarId(party['hostId'], 'receivePartyZone', [party['hostId'], partyId, zoneId])
@@ -183,7 +196,8 @@ class DistributedPartyManagerAI(DistributedObjectAI):
         zoneId = self.partyId2Zone[partyId]
         del self.partyId2Zone[partyId]
         del self.id2Party[partyId]
-        del self.pubPartyInfo[partyId]
+        # The UD may already have told us this party finished.
+        self.pubPartyInfo.pop(partyId, None)
         self.air.deallocateZone(zoneId)
 
 
@@ -231,8 +245,8 @@ class DistributedPartyManagerAI(DistributedObjectAI):
         pass
 
     def partyHasFinishedUdToAllAi(self, partyId):
-        # FIXME I bet i have to do some cleanup
-        del self.pubPartyInfo[partyId]
+        # The party ended (or its district went down), so stop listing it.
+        self.pubPartyInfo.pop(partyId, None)
 
     def updateToPublicPartyInfoUdToAllAi(self, shardId, zoneId, partyId, hostId, numGuests, maxGuests, hostName, activities, minLeft):
         # The uberdog is informing us of a public party.
@@ -261,6 +275,8 @@ class DistributedPartyManagerAI(DistributedObjectAI):
             party = self.pubPartyInfo[partyId]
             # calculate time left
             minLeft = party['minLeft'] - int((datetime.now() - party['started']).seconds / 60)
+            # minLeft is a uint16 on the wire; a stale party must not go negative.
+            minLeft = max(0, minLeft)
             #less band-aidy bandaid
             guests = party.get('numGuests', 0)
             if guests > 255:
