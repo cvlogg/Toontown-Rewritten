@@ -2930,7 +2930,11 @@ class DistributedToonAI(DistributedPlayerAI.DistributedPlayerAI, DistributedSmoo
         affectedPlayers = []
         for toonId in nearbyPlayers:
             toon = self.air.doId2do.get(toonId)
-            if not toon:
+            if toon and toon.zoneId != self.zoneId:
+                # The client picks who is "nearby", so only allow toons that
+                # are actually in the speaker's zone.
+                self.air.writeServerEvent('suspicious', avId=self.doId, issue='said resistance %s for %s in another zone (%s, speaker in %s).' % (msgIndex, toonId, toon.zoneId, self.zoneId))
+            elif not toon:
                 self.notify.warning('%s said resistance %s for %s; not on server' % (self.doId, msgIndex, toonId))
             elif toon.__class__ != DistributedToonAI:
                 self.air.writeServerEvent('suspicious', avId=self.doId, issue='said resistance %s for %s; object of type %s' % (msgIndex, toonId, toon.__class__.__name__))

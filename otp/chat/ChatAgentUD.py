@@ -1,9 +1,21 @@
+import re
+import time
+
 from direct.directnotify import DirectNotifyGlobal
 from direct.distributed.DistributedObjectGlobalUD import DistributedObjectGlobalUD
 # TODO: OTP should not depend on Toontown... Hrrm.
 from toontown.chat.TTWhiteList import TTWhiteList
 from toontown.chat.TTSequenceList import TTSequenceList
 from otp.distributed import OtpDoGlobals
+
+# Minimum admin access required to talk in each staff chat mode. Must match
+# the checks in the ~chatmode magic word and the staff channel subscriptions
+# in ClientServicesManagerUD.
+CHAT_MODE_MIN_ACCESS = {
+    1 : 200,
+    2 : 400,
+    3 : 500,
+}
 
 class ChatAgentUD(DistributedObjectGlobalUD):
     notify = DirectNotifyGlobal.directNotify.newCategory("ChatAgentUD")
@@ -26,13 +38,66 @@ class ChatAgentUD(DistributedObjectGlobalUD):
             2 : "[ADMIN] ",
             3 : "[SYSADMIN] ",
         }
-    # Open chat
-    def chatMessage(self, message, chatMode):
+
+        # avId -> admin access, filled in by the CSM when an avatar is played.
+        # The client picks its chat mode, so the server must check it.
+        self.avId2adminAccess = {}
+
+        # Flood protection: at most floodCount messages per floodWindow seconds.
+        self.floodCount = config.GetInt('chat-flood-count', 8)
+        self.floodWindow = config.GetFloat('chat-flood-window', 5.0)
+        self.avId2chatTimes = {}
+
+        self.air.netMessenger.accept('avatarOffline', self, self.unregisterAvatar)
+
+    def registerAvatar(self, avId, adminAccess):
+        self.avId2adminAccess[avId] = adminAccess
+
+    def unregisterAvatar(self, avId):
+        self.avId2adminAccess.pop(avId, None)
+        self.avId2chatTimes.pop(avId, None)
+
+    def getAdminAccess(self, avId):
+        return self.avId2adminAccess.get(avId, 0)
+
+    def checkFlood(self, sender):
+        # Returns True if the sender may chat right now.
+        if self.floodCount <= 0:
+            return True
+        now = time.time()
+        times = [t for t in self.avId2chatTimes.get(sender, []) if now - t < self.floodWindow]
+        if len(times) >= self.floodCount:
+            self.avId2chatTimes[sender] = times
+            return False
+        times.append(now)
+        self.avId2chatTimes[sender] = times
+        return True
+
+    def getSender(self, message):
         sender = self.air.getAvatarIdFromSender()
         if sender == 0:
             self.air.writeServerEvent('suspicious', accId=self.air.getAccountIdFromSender(),
                                          issue='Account sent chat without an avatar', message=message)
+            return 0
+        if not self.checkFlood(sender):
+            self.air.writeServerEvent('chat-flood', avId=sender, msg=message)
+            return 0
+        return sender
+
+    # Open chat
+    def chatMessage(self, message, chatMode):
+        sender = self.getSender(message)
+        if not sender:
             return
+
+        if chatMode != 0:
+            # Staff chat skips the filter, so only staff may use it.
+            minAccess = CHAT_MODE_MIN_ACCESS.get(chatMode)
+            if minAccess is None or self.getAdminAccess(sender) < minAccess:
+                self.air.writeServerEvent('suspicious', avId=sender,
+                                          issue='Sent chat in chat mode %s without access' % chatMode,
+                                          message=message)
+                return
 
         if self.wantWhitelist:
             cleanMessage, modifications = self.cleanWhitelist(message)
@@ -58,13 +123,17 @@ class ChatAgentUD(DistributedObjectGlobalUD):
 
     # Regular filtered chat
     def whisperMessage(self, receiverAvId, message):
-        sender = self.air.getAvatarIdFromSender()
-        if sender == 0:
-            self.air.writeServerEvent('suspicious', accId=self.air.getAccountIdFromSender(),
-                                         issue='Account sent chat without an avatar', message=message)
+        sender = self.getSender(message)
+        if not sender:
             return
 
-        cleanMessage, modifications = self.cleanWhitelist(message)
+        self.sendFilteredWhisper(sender, receiverAvId, message)
+
+    def sendFilteredWhisper(self, sender, receiverAvId, message):
+        if self.wantWhitelist:
+            cleanMessage, modifications = self.cleanWhitelist(message)
+        else:
+            cleanMessage, modifications = message, []
         # Maybe a better "cleaner" way of doing this, but it works
         self.air.writeServerEvent('whisper-said', avId=sender, reciever=receiverAvId, msg=message, cleanMsg=cleanMessage)
         DistributedAvatar = self.air.dclassesByName['DistributedAvatarUD']
@@ -74,19 +143,40 @@ class ChatAgentUD(DistributedObjectGlobalUD):
 
     # True friend unfiltered chat
     def sfWhisperMessage(self, receiverAvId, message):
-        sender = self.air.getAvatarIdFromSender()
-        if sender == 0:
-            self.air.writeServerEvent('suspicious', accId=self.air.getAccountIdFromSender(),
-                                         issue='Account sent chat without an avatar', message=message)
+        sender = self.getSender(message)
+        if not sender:
             return
 
-        cleanMessage = self.cleanBlacklist(message)
+        # This skips the whitelist, so the client's word that the receiver is
+        # a true friend is not enough. Read the sender's friends list from the
+        # database before sending anything unfiltered.
+        def handleSender(dclass, fields):
+            if dclass != self.air.dclassesByName['DistributedToonUD']:
+                return
+            friendsList = fields.get('setFriendsList', ([],))[0]
+            isTrueFriend = False
+            for friendId, friendType in friendsList:
+                if friendId == receiverAvId and friendType:
+                    isTrueFriend = True
+                    break
 
-        self.air.writeServerEvent('sf-whisper-said', avId=sender, reciever=receiverAvId, msg=message, cleanMsg=cleanMessage)
-        DistributedAvatar = self.air.dclassesByName['DistributedAvatarUD']
-        dg = DistributedAvatar.aiFormatUpdate('setTalkWhisper', receiverAvId, receiverAvId, self.air.ourChannel,
-                                            [sender, sender, '', cleanMessage, [], 0])
-        self.air.send(dg)
+            if not isTrueFriend:
+                self.air.writeServerEvent('suspicious', avId=sender,
+                                          issue='Sent true friend whisper to %s, who is not a true friend' % receiverAvId,
+                                          message=message)
+                # Deliver it the normal, filtered way instead.
+                self.sendFilteredWhisper(sender, receiverAvId, message)
+                return
+
+            cleanMessage = self.cleanBlacklist(message)
+
+            self.air.writeServerEvent('sf-whisper-said', avId=sender, reciever=receiverAvId, msg=message, cleanMsg=cleanMessage)
+            DistributedAvatar = self.air.dclassesByName['DistributedAvatarUD']
+            dg = DistributedAvatar.aiFormatUpdate('setTalkWhisper', receiverAvId, receiverAvId, self.air.ourChannel,
+                                                [sender, sender, '', cleanMessage, [], 0])
+            self.air.send(dg)
+
+        self.air.dbInterface.queryObject(self.air.dbId, sender, handleSender)
 
     # Filter the chat message
     def cleanWhitelist(self, message):
@@ -115,22 +205,23 @@ class ChatAgentUD(DistributedObjectGlobalUD):
 
     # Check for black-listed word sequences and scrub accordingly.
     def cleanSequences(self, message):
+        # Use each word's real position in the message, so extra spaces or
+        # other whitespace can't shift the asterisks off the sequence, and
+        # compare words the same way the whitelist does, so punctuation such
+        # as "word seq!" can't slip a sequence through.
         modifications = []
-        offset = 0
-        words = message.split()
+        matches = list(re.finditer(r'\S+', message))
+        words = [self.whiteList.cleanText(match.group()) for match in matches]
         for wordit in xrange(len(words)):
-            word = words[wordit].lower()
-            seqlist = self.sequenceList.getList(word)
-            if len(seqlist) > 0:
-                for seqit in xrange(len(seqlist)):
-                    sequence = seqlist[seqit]
-                    splitseq = sequence.split()
-                    if len(words) - (wordit + 1) >= len(splitseq):
-                        cmplist = words[wordit + 1:]
-                        del cmplist[len(splitseq):]
-                        cmplist = [word.lower() for word in cmplist]
-                        if cmp(cmplist, splitseq) == 0:
-                            modifications.append((offset, offset + len(word) + len(sequence) - 1))
-            offset += len(word) + 1
+            seqlist = self.sequenceList.getList(words[wordit])
+            for sequence in seqlist:
+                splitseq = sequence.split()
+                if not splitseq:
+                    continue
+                end = wordit + 1 + len(splitseq)
+                if end > len(words):
+                    continue
+                if words[wordit + 1:end] == splitseq:
+                    modifications.append((matches[wordit].start(), matches[end - 1].end() - 1))
 
         return modifications
