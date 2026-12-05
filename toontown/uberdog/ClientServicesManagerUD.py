@@ -737,6 +737,11 @@ class LoadAvatarFSM(AvatarOperationFSM):
         adminAccess = self.account.get('ADMIN_ACCESS', 0)
         adminAccess = adminAccess - adminAccess % 100
 
+        # Tell the chat agent, so it can check staff chat modes server-side.
+        chatAgent = getattr(self.csm.air, 'chatAgent', None)
+        if chatAgent:
+            chatAgent.registerAvatar(self.avId, adminAccess)
+
         # Activate the avatar on the DBSS:
         self.csm.air.sendActivate(self.avId, 0, 0,
                                   self.csm.air.dclassesByName['DistributedToonUD'],
@@ -790,6 +795,9 @@ class UnloadAvatarFSM(OperationFSM):
 
         # Fire off the avatarOffline message.
         self.csm.air.netMessenger.send('avatarOffline', [self.avId])
+        chatAgent = getattr(self.csm.air, 'chatAgent', None)
+        if chatAgent:
+            chatAgent.unregisterAvatar(self.avId)
 
         # Get lost, POST_REMOVES!:
         dg = PyDatagram()
