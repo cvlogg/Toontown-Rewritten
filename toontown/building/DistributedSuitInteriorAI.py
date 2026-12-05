@@ -86,6 +86,11 @@ class DistributedSuitInteriorAI(DistributedObjectAI.DistributedObjectAI):
                 pass
             elif self.battle == None:
                 self.bldg.deleteSuitInterior()
+        elif self.fsm.getCurrentState().getName() == 'WaitForAllToonsInside':
+            # The remaining toons may all have joined already and were only
+            # waiting on the toon who left. Without this they wait forever.
+            if self.__allToonsResponded():
+                self.fsm.request('Elevator')
         return
 
     def __addToon(self, toonId):

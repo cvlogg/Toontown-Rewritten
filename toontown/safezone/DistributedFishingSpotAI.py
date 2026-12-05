@@ -106,8 +106,10 @@ class DistributedFishingSpotAI(DistributedObjectAI):
         if self.avId != avId:
             self.air.writeServerEvent('suspicious', avId=avId, issue='Toon tried to sell fish at a pier they\'re not using!')
             return
-        if self.air.doId2do[pondDoId].getArea() != ToontownGlobals.MyEstate:
+        pond = self.air.doId2do.get(self.pondDoId)
+        if not pond or pond.getArea() != ToontownGlobals.MyEstate:
             self.air.writeServerEvent('suspicious', avId=avId, issue='Toon tried to sell fish at a pier not in their estate!')
+            return
         av = self.air.doId2do.get(avId)
         if not av:
             self.air.writeServerEvent('suspicious', avId=avId, issue='Toon tried to sell fish while not on district!')

@@ -10,6 +10,9 @@ class DistributedNPCSpecialQuestGiverAI(DistributedNPCToonBaseAI):
         self.hq = hq
         self.tutorial = 0
         self.pendingAvId = None
+        self.pendingQuests = None
+        self.pendingTracks = None
+        self.pendingTrackQuest = None
         return
 
     def getTutorial(self):
