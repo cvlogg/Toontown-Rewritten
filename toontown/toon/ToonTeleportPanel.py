@@ -209,7 +209,8 @@ class ToonTeleportPanel(DirectFrame):
 
     def enterOtherShard(self, shardId, hoodId, zoneId):
         shardName = base.cr.getShardName(shardId)
-        if shardName is None:
+        if shardName is None or not base.cr.isShardAvailable(shardId):
+            # The friend's district is gone, or has been closed.
             self.fsm.request('notAvailable')
             return
         myShardName = base.cr.getShardName(base.localAvatar.defaultShard)
@@ -261,12 +262,12 @@ class ToonTeleportPanel(DirectFrame):
         elif canonicalHoodId not in base.cr.hoodMgr.getAvailableZones():
             print 'hoodId %d not ready' % hoodId
             self.fsm.request('unavailableHood', [hoodId])
-        elif shardId == base.localAvatar.defaultShard:
-            shardId = None
-        
-        place = base.cr.playGame.getPlace()
-        place.requestTeleport(hoodId, zoneId, shardId, self.avId)
-        unloadTeleportPanel()
+        else:
+            if shardId == base.localAvatar.defaultShard:
+                shardId = None
+            place = base.cr.playGame.getPlace()
+            place.requestTeleport(hoodId, zoneId, shardId, self.avId)
+            unloadTeleportPanel()
 
     def exitTeleport(self):
         pass

@@ -145,16 +145,22 @@ class DistributedPartyGate(DistributedObject.DistributedObject):
             DistributedPartyGate.notify.debug('Public Party closed before toon could get to it.')
             return
         shardId, zoneId, numberOfGuests, hostName, activityIds, lane = partyInfoTuple
-        #For some reason, the party gate is attempting to teleport to the host of a party rather than a random spot in the party.
-        #This temporarily fixes a hang on the loading screen
-        if base.localAvatar.defaultShard != shardId:
+        # shardId is the doId of the district the party is running on. Only
+        # pass it along when the party is on another district; None means
+        # "stay on this district".
+        if shardId == base.localAvatar.defaultShard:
             shardId = None
+        elif not base.cr.isShardAvailable(shardId):
+            # The party's district went down or was closed.
+            DistributedPartyGate.notify.warning('Party district %s is no longer available.' % shardId)
+            self.partyRequestDenied(PartyGlobals.PartyGateDenialReasons.Unavailable)
+            return
         base.cr.playGame.getPlace().requestLeave({'loader': 'safeZoneLoader',
          'where': 'party',
          'how': 'teleportIn',
          'hoodId': ToontownGlobals.PartyHood,
          'zoneId': zoneId,
-         'shardId': None,
+         'shardId': shardId,
          'avId': hostId})
         return
 

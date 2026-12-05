@@ -52,6 +52,7 @@ class ShardStatusSender:
 
         # Prepare an "offline status" to register as a postremove:
         offlineStatus = {'channel': self.air.ourChannel,
+                         'districtId': self.air.distributedDistrict.doId,
                          'offline': True
                         }
         dg = self.air.netMessenger.prepare('shardStatus', [offlineStatus])

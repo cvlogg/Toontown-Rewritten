@@ -1297,6 +1297,10 @@ class OTPClientRepository(ClientRepositoryBase):
             district = self.activeDistrictMap.get(shardId)
         else:
             district = None
+        if district and not district.available:
+            # The district was closed while we were heading to it.
+            self.notify.warning('Shard %s is no longer available; picking another.' % shardId)
+            district = None
         if not district:
             self.distributedDistrict = self.getStartingDistrict()
             if self.distributedDistrict is None:

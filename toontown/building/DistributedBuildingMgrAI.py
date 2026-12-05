@@ -17,6 +17,11 @@ from pymongo.errors import AutoReconnect
 class DistributedBuildingMgrAI:
     notify = DirectNotifyGlobal.directNotify.newCategory('DistributedBuildingMgrAI')
 
+    # Saved building states that should come back as a cog building/cogdo
+    # after a district restart:
+    SuitStates = ('suit', 'becomingSuit', 'clearOutToonInterior')
+    CogdoStates = ('cogdo', 'becomingCogdo', 'clearOutToonInteriorForCogdo')
+
     def __init__(self, air, branchID, dnaStore, trophyMgr):
         self.branchID = branchID
         self.canonicalBranchID = ZoneUtil.getCanonicalZoneId(branchID)
@@ -157,11 +162,14 @@ class DistributedBuildingMgrAI:
             else:
                 self.notify.warning('we had a cog building in welcome valley %d' % building.zoneId)
             building.becameSuitTime = blockData.get('becameSuitTime', time.time())
-            if blockData['state'] == 'suit':
+            # The street may have been saved while this building was part way
+            # through a takeover, so map in-between states to where they were
+            # heading. Otherwise a district reset undoes the takeover.
+            state = blockData['state']
+            if state in self.SuitStates:
                 building.setState('suit')
-            elif blockData['state'] == 'cogdo':
-                if simbase.air.wantCogdominiums:
-                    building.setState('cogdo')
+            elif state in self.CogdoStates and simbase.air.wantCogdominiums:
+                building.setState('cogdo')
             else:
                 building.setState('toon')
         else:
